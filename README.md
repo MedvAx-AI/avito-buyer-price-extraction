@@ -140,11 +140,13 @@ python precision.py data/test.csv previous.csv --output filtered.csv --audit aud
 
 ### Воспроизведение ответа
 
+Для шестой версии проверено окружение Windows с Python 3.14.0. [Журнал проверок](QA.md) содержит результаты тестов, независимый расчёт F1 и контрольные суммы.
+
 Файл позиций шестой версии `review_offsets.json` передаётся отдельно. В нём уже учтено объединение предсказаний и решения после ручной проверки. Для этой сборки достаточно исходных CSV, скриптов из репозитория и указанного файла позиций. Без него базовая модель работает самостоятельно, но результат будет отличаться.
 
 ```bash
-python -m pip install -r requirements.txt
-python -m unittest test_review test_precision test_intent
+python -m pip install -r requirements-replay.txt
+python -m unittest discover
 python solve.py data --output baseline.csv
 python apply_review.py data/test.csv baseline.csv review_offsets.json --output answer.csv
 ```
