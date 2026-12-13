@@ -8,6 +8,7 @@ import json
 import re
 from collections import defaultdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import numpy as np
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.feature_selection import SelectKBest, chi2
@@ -240,12 +241,12 @@ def collect(rows):
 def score(rows, guesses):
     result = {}
     for v in VERTICALS:
-        pairs = [(r[-1], p) for r, p in zip(rows, guesses) if r[1] == v]
+        pairs = [(r[-1], p) for r, p in zip(rows, guesses, strict=True) if r[1] == v]
         c = sum(t == p and t != 'NONE' for t, p in pairs)
         den = sum(int(t != 'NONE')+int(p != 'NONE') for t, p in pairs)
-        result[v] = round(2*c/max(den, 1), 5)
-    result['macro'] = round(float(np.mean(list(result.values()))), 5)
-    return result
+        result[v] = 2*c/max(den, 1)
+    result['macro'] = sum(result.values()) / len(result)
+    return {name: round(value, 5) for name, value in result.items()}
 
 
 def choose(rows, desc, probs, cut):
@@ -392,19 +393,48 @@ def model(train, others):
     return desc2, pl, .82*p+.18*pl
 
 
+HEADER = ['chat_id', 'target_price']
+
+
+def _prediction_map(records):
+    result = {}
+    for key, price in records:
+        if not key.strip() or key in result:
+            raise ValueError(f'Empty or duplicate ID: {key!r}')
+        if not price or price != price.strip() or price.endswith('?'):
+            raise ValueError(f'Invalid price for {key}')
+        result[key] = price
+    return result
+
+
+def read_predictions(path):
+    with path.open(encoding='utf-8-sig', newline='') as stream:
+        reader = csv.reader(stream, strict=True)
+        if next(reader, None) != HEADER:
+            raise ValueError('Expected columns chat_id,target_price')
+        return _prediction_map(reader)
+
+
+def _buyer_prices(rows, predictions):
+    for row, price in zip(rows, predictions, strict=True):
+        if price != 'NONE' and not any(
+                not m['side'] and price in m['text'] for m in row[2]):
+            raise ValueError(f'Price outside buyer messages for {row[0]}')
+        yield row[0], price
+
+
 def write_output(rows, predict, path):
-    ids = [r[0] for r in rows]
-    assert len(set(ids)) == len(rows) == len(predict)
-    for row, p in zip(rows, predict):
-        assert p and (p == 'NONE' or any(p in m['text'] and not m['side'] for m in row[2]))
-    with path.open('w', encoding='utf-8', newline='') as f:
-        writer = csv.writer(f)
-        writer.writerow(['chat_id', 'target_price'])
-        writer.writerows(zip(ids, predict))
-    with path.open(encoding='utf-8', newline='') as f:
-        records = csv.reader(f)
-        assert next(records) == ['chat_id', 'target_price']
-        assert list(records) == [list(t) for t in zip(ids, predict)]
+    records = _prediction_map(_buyer_prices(rows, predict))
+    # Verify a private file before replacing a previous result on the same volume.
+    with TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / 'answer.csv'
+        with pending.open('w', encoding='utf-8', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(HEADER)
+            writer.writerows(records.items())
+        if read_predictions(pending) != records:
+            raise ValueError('Predictions changed during CSV serialization')
+        pending.replace(path)
 
 
 def chat_text(row):
@@ -462,6 +492,9 @@ def main():
     parser.add_argument('--validation-only', action='store_true',
                         help='Score train → val and write validation predictions')
     args = parser.parse_args()
+    inputs = {(args.data / name).resolve() for name in ('train.csv', 'val.csv', 'test.csv')}
+    if args.output.resolve() in inputs:
+        parser.error('Choose an output path distinct from all inputs')
     train = load_rows(args.data/'train.csv')
     val = load_rows(args.data/'val.csv')
     with threadpool_limits(limits=3):

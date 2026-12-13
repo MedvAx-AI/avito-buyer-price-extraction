@@ -1,11 +1,10 @@
 """Replay reviewed buyer spans without changing any unreviewed prediction."""
 import argparse
-import csv
 import hashlib
 import json
 from pathlib import Path
 
-from solve import load_rows, write_output
+from solve import load_rows, read_predictions, write_output
 
 
 def fingerprint(row):
@@ -13,20 +12,6 @@ def fingerprint(row):
     canonical = json.dumps([row[1], row[2]], ensure_ascii=False,
                            sort_keys=True, separators=(',', ':'))
     return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
-
-
-def read_predictions(path):
-    with path.open(encoding='utf-8-sig', newline='') as stream:
-        reader = csv.DictReader(stream)
-        if reader.fieldnames != ['chat_id', 'target_price']:
-            raise ValueError('Expected columns chat_id,target_price')
-        predictions = {}
-        for record in reader:
-            key = record['chat_id']
-            if key in predictions or not record['target_price']:
-                raise ValueError(f'Duplicate ID or missing prediction for {key}')
-            predictions[key] = record['target_price']
-    return predictions
 
 
 def reviewed_span(messages, location):

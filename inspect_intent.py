@@ -10,6 +10,8 @@ def confidence(messages, price, candidates):
     # A number can occur several times. One unambiguous offer suffices.
     values = []
     for i, start, end, prob_lr, prob_et in candidates:
+        if not 0 <= i < len(messages):
+            raise ValueError('Message index outside conversation')
         msg = messages[i]
         if msg['side'] or not 0 <= start < end <= len(msg['text']):
             raise ValueError('Audit window must lie within a buyer message')
